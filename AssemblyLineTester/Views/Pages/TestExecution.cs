@@ -1156,7 +1156,6 @@ namespace AssemblyLineTester.Views.Pages
             {
                 lblStatusRunning.Text = "Idle";
                 lblStatusRunning.ForeColor = Color.Gray;
-                listBoxTestSummary.Items.Clear();
                 txtNotes.Clear();
 
                 MessageBox.Show("Test Report saved successfully to the database!\nIt can now be viewed in Reports and Test History.", "Report Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);

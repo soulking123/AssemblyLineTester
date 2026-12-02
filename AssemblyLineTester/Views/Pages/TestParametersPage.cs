@@ -981,6 +981,7 @@ namespace AssemblyLineTester.Views.Pages
             if (!CheckEditPermission()) return;
 
             defaultTest = TestSettingService.GetDefaults();
+            defaultTestPoint = defaultTest.TotalTestPointsAvailable;
             int newIdx = gridConfig.Rows.Count + 1;
             string defaultType = ResolveDefaultTestType();
             string defaultUnit = UnitConversionHelper.GetBaseUnit(defaultType);
@@ -1019,19 +1020,20 @@ namespace AssemblyLineTester.Views.Pages
             }
 
             int nextFromAddr = GetNextAvailableAddress();
-            int nextToAddr = nextFromAddr + defaultTestPoint/2;
+            int nextToAddr = nextFromAddr + defaultTestPoint / 2;
             int idx = gridConfig.Rows.Add(
-                newIdx.ToString(), 
-                "",                             // harness group
-                "",                             // color
-                "",                             // gauge
-                "",                             // Net-ID
+                newIdx.ToString(),
+                "",                                                         // Connector-Group
+                "",                                                         // Harness-Group
+                "",                                                         // Color
+                "",                                                         // Gauge
+                "",                                                         // Net-ID
                 nextFromAddr.ToString(),                                    // From
-                "J" + ((nextFromAddr - 1) / 64 + 1).ToString() + "-" + ((nextFromAddr - 1) % 64 + 1).ToString("D3"),                   // Net-From Label
-                "J" + ((nextFromAddr - 1) / 64 + 1).ToString(),                                                                         // Net-From Connector
+                "",                                                         // Net-From Label
+                "",                                                         // Net-From Connector
                 nextToAddr.ToString(),                                      // To
-                "J" + ((nextToAddr - 1) / 64 + 1).ToString() + "-" + ((nextToAddr - 1) % 64 + 1).ToString("D3"),                     // Net-To Label
-                "J" + ((nextToAddr - 1) / 64 + 1).ToString(),                                                                         // Net-To Connector
+                "",                                                         // Net-To Label
+                "",                                                         // Net-To Connector
                 defaultType,                                                // Test Type
                 lowerStr,                                                   // Lower Limit
                 upperStr,                                                   // Upper Limit

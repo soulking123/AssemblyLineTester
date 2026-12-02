@@ -127,10 +127,10 @@ namespace AssemblyLineTester.Models.Dto
             return FormatMeasuredValue(val1, prefix1);
         }
 
-        // The connector typed in Test Parameters, falling back to the one derived from the label.
+        // Returns the stored connector value, leaving it empty when none was provided.
         public static string ResolveConnector(string? stored, string? label, string? pin = null)
         {
-            return !string.IsNullOrWhiteSpace(stored) ? stored.Trim() : ExtractConnector(label, pin);
+            return !string.IsNullOrWhiteSpace(stored) ? stored.Trim() : string.Empty;
         }
 
         public static string ExtractConnector(string? label, string? pin = null)
