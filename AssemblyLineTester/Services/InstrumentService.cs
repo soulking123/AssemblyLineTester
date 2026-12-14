@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
 using CtaDotNet.Services;
 using CtaDotNet.Models;
 using CtaDotNet.Enums;
-using System.Diagnostics;
 
 namespace AssemblyLineTester.Services
 {
@@ -12,6 +14,8 @@ namespace AssemblyLineTester.Services
         private const string ServerIPandPort = "127.0.0.1:55555";
         private const string UserName = "Master Login";
         private const string Password = "";
+        // CtaService.Learn/ComplexLearn hardcode 60s internally; large harnesses (400+ wires) need much longer.
+        private const int LearnCommandTimeoutMillis = 1_800_000;
 
         private static readonly CtaService _service = new();
         private static short _connectionId = -1;
@@ -19,6 +23,7 @@ namespace AssemblyLineTester.Services
 
         public bool IsConnected => _connectionId != -1;
         public short ConnectionId => _connectionId;
+        public string LastLearnErrorMessage { get; private set; } = string.Empty;
 
         public bool Connect()
         {
@@ -399,34 +404,131 @@ namespace AssemblyLineTester.Services
         // Starts a learn operation on the instrument for the given test name.
         public CtaCommandResultCode LearnConnection(string testName = "")
         {
+            return ExecuteLearnWithExtendedTimeout(
+                CtaCommandType.Learn,
+                "CtaDotNet.Models.CtaModels._CtaConnectionIdAndStringInputModel",
+                model =>
+                {
+                    SetModelProperty(model, "ConnectionID", _connectionId);
+                    SetModelProperty(model, "InputString", testName);
+                },
+                () => _service.Learn(_connectionId, testName));
+        }
+
+        public CtaCommandResultCode LearnComplexConnection(string testName, byte component)
+        {
+            return ExecuteLearnWithExtendedTimeout(
+                CtaCommandType.ComplexLearn,
+                "CtaDotNet.Models.CtaModels._CtaComplexLearnInputModel",
+                model =>
+                {
+                    SetModelProperty(model, "ConnectionID", _connectionId);
+                    SetModelProperty(model, "TestName", testName);
+                    SetModelProperty(model, "Components", component);
+                },
+                () => _service.ComplexLearn(_connectionId, testName, component));
+        }
+
+        private CtaCommandResultCode ExecuteLearnWithExtendedTimeout(
+            CtaCommandType commandType,
+            string inputModelTypeName,
+            Action<object> populateInput,
+            Func<CtaCommandResultCode> fallbackCall)
+        {
+            LastLearnErrorMessage = string.Empty;
             if (!IsConnected) return (CtaCommandResultCode)(-1);
+
             lock (_lockObj)
             {
                 try
                 {
-                    return _service.Learn(_connectionId, testName);
+                    if (TrySendCtaCommandWithTimeout(commandType, inputModelTypeName, populateInput, LearnCommandTimeoutMillis, out var extendedResult))
+                    {
+                        return extendedResult;
+                    }
+
+                    FileLogService.Warn("Instrument", $"Extended learn timeout dispatch unavailable for {commandType}; falling back to default CtaService call.");
+                    return fallbackCall();
                 }
-                catch
+                catch (TargetInvocationException ex)
                 {
+                    Exception inner = ex.InnerException ?? ex;
+                    LastLearnErrorMessage = inner.Message;
+                    FileLogService.Error("Instrument", $"{commandType} failed: {inner.Message}", inner);
+                    return (CtaCommandResultCode)(-2);
+                }
+                catch (Exception ex)
+                {
+                    LastLearnErrorMessage = ex.Message;
+                    FileLogService.Error("Instrument", $"{commandType} failed: {ex.Message}", ex);
                     return (CtaCommandResultCode)(-2);
                 }
             }
         }
 
-        public CtaCommandResultCode LearnComplexConnection(string testName, byte component)
+        // Bypasses CtaService.Learn/ComplexLearn's hardcoded 60s timeout via CtaDllService.SendDllRequest while staying on its worker queue.
+        private static bool TrySendCtaCommandWithTimeout(
+            CtaCommandType commandType,
+            string inputModelTypeName,
+            Action<object> populateInput,
+            int timeoutMillis,
+            out CtaCommandResultCode result)
         {
-            if (!IsConnected) return (CtaCommandResultCode)(-1);
-            lock (_lockObj)
+            result = (CtaCommandResultCode)(-2);
+
+            Type serviceType = typeof(CtaService);
+            Assembly ctaAssembly = serviceType.Assembly;
+            const BindingFlags anyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            MethodInfo? healthCheck = serviceType.GetMethod("DllHealthCheck", anyInstance);
+            FieldInfo? dllServiceField = serviceType.GetField("_dllService", anyInstance);
+            Type? inputModelType = ctaAssembly.GetType(inputModelTypeName);
+
+            if (healthCheck == null || dllServiceField == null || inputModelType == null)
             {
-                try
-                {
-                    return _service.ComplexLearn(_connectionId, testName, component);
-                }
-                catch
-                {
-                    return (CtaCommandResultCode)(-2);
-                }
+                return false;
             }
+
+            object? dllService = dllServiceField.GetValue(_service);
+            if (dllService == null)
+            {
+                return false;
+            }
+
+            MethodInfo? sendDllRequest = dllService.GetType().GetMethod("SendDllRequest", anyInstance);
+            if (sendDllRequest == null)
+            {
+                return false;
+            }
+
+            healthCheck.Invoke(_service, null);
+
+            object? inputModel = Activator.CreateInstance(inputModelType);
+            if (inputModel == null)
+            {
+                return false;
+            }
+
+            populateInput(inputModel);
+
+            string? rawResult = sendDllRequest.Invoke(dllService, new object[] { commandType, inputModel, timeoutMillis }) as string;
+            if (string.IsNullOrWhiteSpace(rawResult) || !short.TryParse(rawResult, NumberStyles.Integer, CultureInfo.InvariantCulture, out short code))
+            {
+                return false;
+            }
+
+            result = (CtaCommandResultCode)code;
+            return true;
+        }
+
+        private static void SetModelProperty(object model, string propertyName, object? value)
+        {
+            PropertyInfo? prop = model.GetType().GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (prop == null)
+            {
+                throw new MissingMemberException(model.GetType().FullName, propertyName);
+            }
+            prop.SetValue(model, value);
         }
 
         public CtaStringResult GetLearnedConnection(string testName = "")
@@ -438,8 +540,9 @@ namespace AssemblyLineTester.Services
                 {
                     return _service.GetTest(_connectionId, testName);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    FileLogService.Warn("Instrument", $"GetLearnedConnection failed: {ex.Message}");
                     return new CtaStringResult { DllCallResult = CtaCommandResultCode.ConnectionFailed };
                 }
             }
@@ -454,8 +557,9 @@ namespace AssemblyLineTester.Services
                 {
                     return _service.GetLastError(_connectionId);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    FileLogService.Warn("Instrument", $"GetLastError failed: {ex.Message}");
                     return new CtaStringResult { DllCallResult = CtaCommandResultCode.ConnectionFailed };
                 }
             }

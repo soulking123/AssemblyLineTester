@@ -2690,10 +2690,14 @@ namespace AssemblyLineTester.Views.Pages
 
                 if (learnResult != CtaDotNet.Enums.CtaCommandResultCode.Success)
                 {
-                    string errorMessage = "";
-                    if (_instrument.GetLastError().DllCallResult == CtaCommandResultCode.Success)
+                    string errorMessage = _instrument.LastLearnErrorMessage;
+                    if (string.IsNullOrWhiteSpace(errorMessage))
                     {
-                        errorMessage = _instrument.GetLastError().Result;
+                        var lastError = _instrument.GetLastError();
+                        if (lastError.DllCallResult == CtaCommandResultCode.Success)
+                        {
+                            errorMessage = lastError.Result;
+                        }
                     }
 
                     // Fallback: If the API completely refuses to give the error, force a generic message
@@ -2701,8 +2705,8 @@ namespace AssemblyLineTester.Views.Pages
                     {
                         errorMessage = "Hardware Learn Aborted. Please check the actual error message from Instrument for further clarification.";
                     }
-                    MessageBox.Show(this, $"learn operation failed.\n\nResult Code: {learnResult}\nMessage: {errorMessage}", "Learn Failure", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    //return;
+                    MessageBox.Show(this, $"Learn operation failed.\n\nResult Code: {learnResult}\nMessage: {errorMessage}", "Learn Failure", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
                 }
 
                 var getTestResult = await Task.Run(() => _instrument.GetLearnedConnection(), token);
